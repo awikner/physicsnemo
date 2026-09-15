@@ -31,7 +31,7 @@ SCR=/net/scratch2/awikner/hindcast_work           # fast convert output (monsoon
 MTAR=/net/monsoon/awikner/hindcast_tars           # monsoon tar staging (kept tiny)
 MTAR_COLL=/awikner/hindcast_tars                  # $MTAR as seen by DSI_COLL (root=/net/monsoon)
 DONE="$SCR/done"
-DSI_COLL=d6f6509d-3ff2-4c79-b953-d404f06d243d
+DSI_COLL=edacdc0f-0592-4d66-a5ee-15be24a7132c
 DST_COLL=d33b3614-6d04-11e5-ba46-22000b92c6ec
 DTAR=/glade/derecho/scratch/awikner/hindcast_tars # Derecho tar landing (untar loop consumes)
 MON=/net/monsoon/marchakitus

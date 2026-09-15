@@ -30,7 +30,7 @@ GL="$HOME/venvs/globus/bin/globus"
 STAGE=/net/monsoon/awikner/hindcast_stage        # convert output ON monsoon (Globus-readable)
 STAGE_COLL=/awikner/hindcast_stage               # STAGE as seen by DSI_COLL (root=/net/monsoon)
 DONE="$STAGE/done"
-DSI_COLL=d6f6509d-3ff2-4c79-b953-d404f06d243d
+DSI_COLL=edacdc0f-0592-4d66-a5ee-15be24a7132c
 DST_COLL=d33b3614-6d04-11e5-ba46-22000b92c6ec
 DST=/glade/derecho/scratch/awikner/hindcasts_dsi
 MON=/net/monsoon/marchakitus

@@ -19,7 +19,7 @@ CONV="$HOME/hindcast_tools/dsi_hindcast_to_formats.py"
 GL="$HOME/venvs/globus/bin/globus"
 STAGE="${STAGE:-/net/monsoon/awikner/hindcast_stage}"
 DONE="$STAGE/done"
-DSI_COLL=d6f6509d-3ff2-4c79-b953-d404f06d243d      # CeTD Group Monsoon Storage (root /net/monsoon)
+DSI_COLL=edacdc0f-0592-4d66-a5ee-15be24a7132c      # CeTD Group Monsoon Storage (root /net/monsoon)
 DST_COLL=d33b3614-6d04-11e5-ba46-22000b92c6ec      # NCAR GLADE
 DST=/glade/derecho/scratch/awikner/hindcasts_dsi
 COLLROOT=/awikner/hindcast_stage                   # $STAGE as seen by DSI_COLL (root=/net/monsoon)
