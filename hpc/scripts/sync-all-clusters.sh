@@ -23,7 +23,7 @@ set -uo pipefail   # not -e: one cluster failing must not abort the rest
 BRANCH="${1:-ai-rossby}"
 [ $# -gt 0 ] && shift
 
-ALL_CLUSTERS="delta deltaai stampede3 derecho midway3 dsi"
+ALL_CLUSTERS="delta deltaai stampede3 derecho midway3 dsi polaris"
 targets="${*:-$ALL_CLUSTERS}"
 
 # Optional extras the ai-rossby recipe needs on top of the CUDA extra. Without
@@ -42,7 +42,17 @@ DEFAULT_SYNC="uv sync --extra cu12 $RECIPE_EXTRAS --group dev --python 3.12"
 #            cu12=CUDA 12.8 (Delta, Stampede3); cu129=CUDA 12.9 (Derecho, Midway3,
 #            DSI); DeltaAI uses Option A (reuse its torch 2.10+cu129 module).
 #   CACHE  — uv cache off the small $HOME (multi-GB cu-wheel tree); uv creates it
-#   EXTRA_ENV — extra exports before uv (Stampede3's 8 GB login vmem cap → throttle)
+#   EXTRA_ENV — extra exports before uv (Stampede3's 8 GB login vmem cap → throttle;
+#            Polaris needs the ALCF http(s)_proxy to reach PyPI/GitHub)
+#
+# ⚠️ POLARIS, UNVERIFIED: `hpc/polaris.md` records that GitHub SSH auth from the
+# Polaris login node fails (`Permission denied (publickey)`) and that commits must
+# be shipped with `git bundle` — which would make the `git fetch origin` below fail
+# on this cluster. That note predates `ForwardAgent yes` being set for Polaris in
+# ~/.ssh/config (the alias previously had none, unlike every other cluster), so the
+# failure may simply have been a missing forwarded agent. Confirm before trusting:
+#     ssh polaris 'ssh -T git@github.com'      # want: "Hi awikner!"
+# If it still denies, Polaris needs a bundle-based code path here, not a config line.
 cluster_cfg() {
     REPO=""; VENV=".venv"; SYNC="$DEFAULT_SYNC"; CACHE=""; EXTRA_ENV=":"
     case "$1" in
@@ -77,6 +87,12 @@ cluster_cfg() {
         REPO="/net/projects2/laude/awikner/physicsnemo"                # general_group = SLURM account; storage is the laude group
         SYNC="uv sync --extra cu129 $RECIPE_EXTRAS --group dev --python 3.12"  # general partition: driver 595 / nsys 2026.1.3
         CACHE="/net/scratch/awikner/.uv-cache" ;;
+      polaris)
+        REPO="/eagle/lighthouse-uchicago/members/awikner/physicsnemo"
+        SYNC="uv sync --extra cu12 $RECIPE_EXTRAS --group dev --python 3.12"  # .venv is torch 2.10.0+cu128
+        CACHE="/eagle/lighthouse-uchicago/members/awikner/.uv-cache"          # $HOME is small here
+        # Login/compute nodes reach PyPI and git through ALCF's proxy.
+        EXTRA_ENV="export http_proxy=http://proxy.alcf.anl.gov:3128 https_proxy=http://proxy.alcf.anl.gov:3128" ;;
       *) REPO="" ;;
     esac
 }

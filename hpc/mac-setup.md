@@ -6,7 +6,7 @@ record** of the Mac-side configuration: the SSH client config, the
 `morning-login` helper, and the ssh-agent / GitHub-key setup.
 
 Nothing here lives in the repo except this file. The actual `~/.ssh/config`,
-`~/.ssh/controlmasters/`, and `~/bin/morning-login` are user-local and are
+`~/.ssh/controlmasters/`, and `~/.local/bin/morning-login` are user-local and are
 recreated from the templates below.
 
 The design goal: **authenticate once per cluster per day**, then every `ssh`,
@@ -39,13 +39,13 @@ Two SSH features do the heavy lifting:
 # 1. Control-socket directory (private).
 mkdir -p ~/.ssh/controlmasters && chmod 700 ~/.ssh/controlmasters
 
-# 2. ~/bin for the morning-login helper.
-mkdir -p ~/bin
+# 2. ~/.local/bin for the morning-login helper.
+mkdir -p ~/.local/bin
 
-# 3. (Optional) put ~/bin on PATH so you can type `morning-login` directly.
-#    Login shell here is bash, so this goes in ~/.bash_profile (or ~/.profile):
-#      export PATH="$HOME/bin:$PATH"
-#    Until then, invoke it by full path: ~/bin/morning-login
+# 3. (Optional) put ~/.local/bin on PATH so you can type `morning-login` directly.
+#    Login shell here is bash, so this goes in ~/.bash_profile:
+#      export PATH="$HOME/.local/bin:$PATH"
+#    Until then, invoke it by full path: ~/.local/bin/morning-login
 
 # 4. Load the GitHub key into the agent, persisted in the macOS Keychain
 #    (survives reboots — only needed once):
@@ -57,8 +57,8 @@ ssh-add -l                       # should now list your key
 
 ## SSH config (`~/.ssh/config`)
 
-The Phase 9 workflow adds **six short-name aliases** — `delta`, `deltaai`,
-`stampede3`, `derecho`, `midway3`, `dsi` — each carrying the ControlMaster
+The Phase 9 workflow adds **seven short-name aliases** — `delta`, `deltaai`,
+`stampede3`, `derecho`, `midway3`, `dsi`, `polaris` — each carrying the ControlMaster
 persistence settings. These aliases are what `morning-login` and
 `sync-all-clusters.sh` target.
 
@@ -134,6 +134,35 @@ Host dsi
   ControlPersist 24h
   ServerAliveInterval 60
   ServerAliveCountMax 3
+
+Host polaris
+  HostName polaris.alcf.anl.gov
+  User awikner
+  ForwardAgent yes
+  ControlMaster auto
+  ControlPath ~/.ssh/controlmasters/%r@%h:%p
+  # `yes` (persist until closed), NOT 24h: ALCF MFA is a single-use token, so a
+  # master expiring mid-day costs another token. See hpc/polaris.md.
+  ControlPersist yes
+  ServerAliveInterval 60
+  ServerAliveCountMax 3
+```
+
+**Polaris needs one extra edit.** Roughly twenty compute-node blocks elsewhere in the
+config reach Polaris via `ProxyJump awikner@polaris.alcf.anl.gov` — the *full hostname*,
+not the alias. Add `ControlMaster auto` + the same `ControlPath` to the
+`Host polaris.alcf.anl.gov` block so those jumps reuse the master the `polaris` alias
+opened. Without it every `ssh x3006c0s13b1n0` authenticates afresh and burns another
+single-use ALCF token:
+
+```sshconfig
+Host polaris.alcf.anl.gov
+  HostName polaris.alcf.anl.gov
+  ForwardX11 yes
+  ForwardX11Trusted yes
+  User awikner
+  ControlMaster auto
+  ControlPath ~/.ssh/controlmasters/%r@%h:%p
 ```
 
 ### Per-cluster auth mechanism
@@ -146,6 +175,7 @@ Host dsi
 | `derecho` | `derecho.hpc.ucar.edu` | NCAR identity + Duo |
 | `midway3` | `midway3.rcc.uchicago.edu` | UChicago CNet + Duo |
 | `dsi` | `login.ds.uchicago.edu` | SSH key (first-ever login uses CNet password) |
+| `polaris` | `polaris.alcf.anl.gov` | ALCF: password + **single-use** MFA token (Mobile\_Pass / CRYPTOCard) |
 
 ---
 
@@ -156,7 +186,7 @@ morning; complete each cluster's MFA/DUO as it prompts. After that, all SSH /
 SCP / rsync / git-over-SSH traffic to those clusters skips re-authentication
 for 24 h.
 
-Save as `~/bin/morning-login`, `chmod +x`:
+Save as `~/.local/bin/morning-login`, `chmod +x`:
 
 ```bash
 #!/usr/bin/env bash
@@ -169,7 +199,7 @@ Save as `~/bin/morning-login`, `chmod +x`:
 #   With args → connects only to the named clusters (e.g. `morning-login deltaai midway3`).
 
 set -euo pipefail
-CLUSTERS=(delta deltaai stampede3 derecho midway3 dsi)
+CLUSTERS=(delta deltaai stampede3 derecho midway3 dsi polaris)
 targets=("${@:-${CLUSTERS[@]}}")
 
 mkdir -p ~/.ssh/controlmasters
@@ -194,16 +224,16 @@ echo "Done."
 Install (paste the script above into the file, then make it executable):
 
 ```bash
-$EDITOR ~/bin/morning-login       # paste the text above, save
-chmod +x ~/bin/morning-login
+$EDITOR ~/.local/bin/morning-login       # paste the text above, save
+chmod +x ~/.local/bin/morning-login
 ```
 
 Typical morning:
 
 ```bash
-~/bin/morning-login            # all six; complete each MFA as prompted
+~/.local/bin/morning-login            # all seven; complete each MFA as prompted
 # or just the ones you need today:
-~/bin/morning-login deltaai midway3
+~/.local/bin/morning-login deltaai midway3
 ```
 
 ---
@@ -248,6 +278,60 @@ Agent forwarding exposes your loaded keys to the remote host's `ssh-agent`
 socket while you're connected. That is acceptable for **trusted HPC login
 nodes** (the whole point here is convenient GitHub access). **Never** enable
 `ForwardAgent` for untrusted or shared jump hosts — a root user on the remote
-can use the forwarded agent to authenticate as you elsewhere. The six clusters
+can use the forwarded agent to authenticate as you elsewhere. The seven clusters
 above are trusted; do not extend `ForwardAgent yes` to hosts you don't control
 or trust.
+
+---
+
+## Local macOS Python environment
+
+The Mac is where code is written, so it needs a working checkout — but **not** a
+CUDA one. `hpc/install.md` covers the clusters only; this is the local recipe.
+
+```bash
+brew install uv
+cd <repo>
+uv sync --extra utils-extras --extra datapipes-extras --group dev
+```
+
+Deliberately **no** `cu12`/`cu129`/`cu13` extra: those are CUDA-only, mutually
+exclusive via `[tool.uv] conflicts`, and will not resolve on macOS. This gives
+the arm64 CPU/MPS build of torch inside the intentional `>=2.10,<2.11` ceiling.
+
+### `sfno-extras` does not work on macOS
+
+Note the command above omits `--extra sfno-extras`, which
+`hpc/scripts/sync-all-clusters.sh` *does* pass on every cluster. It cannot be
+installed on Apple Silicon:
+
+- `torch-harmonics` >= 0.9.0 publishes **only** `manylinux_x86_64` wheels and
+  ships **no source distribution**.
+- The last version with an sdist is 0.8.1, but `sfno-extras` requires
+  `torch-harmonics>=0.9.0`.
+
+So no version satisfies both the pin and macOS/arm64, at any Python version.
+
+Consequence: `physicsnemo.experimental.models.modulus_sfno.*` and
+`physicsnemo.experimental.diffusion._spectral` / `._utils` cannot be **imported**
+locally. Editing that code on the Mac is fine; executing it is not. The tests
+that need it — `test/diffusion/test_rsi_spectral.py`,
+`test_sphere_noise_generator.py`, `test_rsi_gpu_smoke.py`,
+`test/tools/data/test_make_rsi_spectrum.py` — must run on a cluster.
+
+Everything else works locally: datapipes, zarr/xarray/netCDF4 analysis, CPU
+tests, plotting, notebooks. Training and GPU inference stay on the clusters,
+reached via the aliases above.
+
+### Python version
+
+`.python-version` pins **3.12**, matching the `--python 3.12` that
+`sync-all-clusters.sh` passes on every cluster. Do not raise it to 3.13:
+`torch-harmonics` only has `cp311`/`cp312` ABI tags, so 3.13 cannot resolve the
+SFNO stack on any platform.
+
+### cartopy
+
+Used by sibling repos; gated on `platform_machine != 'aarch64'`. Apple Silicon
+reports `arm64`, so it *will* install. If a source build kicks in,
+`brew install geos proj` first.

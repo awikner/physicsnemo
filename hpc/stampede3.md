@@ -56,7 +56,7 @@ Plan multi-GPU experiments around that, and remember a hetjob spends one running
 
 TACC uses 2FA at a single password prompt: type your **password immediately followed by a
 comma and your TOTP code**, e.g. `mypassword,123456`. The `stampede3` SSH alias carries
-`ControlMaster`/`ControlPersist 8h`, so this happens once per day (see `hpc/mac-setup.md`).
+`ControlMaster`/`ControlPersist 24h`, so this happens once per day (see `hpc/mac-setup.md`).
 
 ## Filesystem conventions (TACC)
 

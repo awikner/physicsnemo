@@ -394,6 +394,7 @@ but **not** PALS, and without the shim `initialize_env()` raises on `int(None)`.
 
 | Script | Purpose |
 |---|---|
+| `hpc/scripts/smoke_polaris.pbs` | Generic pytest GPU smoke target (`debug` queue) — backs the `polaris-smoke-test` skill |
 | `hpc/scripts/polaris_train_sfno_e3sm.pbs` | SFNO-E3SM training, test + full modes |
 | `hpc/scripts/polaris_rank_env.sh` | PALS `PMI_*` → torchrun-style rank env shim |
 | `hpc/scripts/allreduce_probe.py` | Launcher-agnostic (PMI + SLURM) all-reduce benchmark |
@@ -402,6 +403,19 @@ but **not** PALS, and without the shim `initialize_env()` raises on `int(None)`.
 | `hpc/scripts/polaris_nccl_plugin_ab.pbs` | Plugin-build isolation (job `7368980`) |
 | `hpc/scripts/polaris_nccl_env_ab.pbs` | Env A/B (job `7368976`) — ⚠️ control was invalid |
 | `hpc/scripts/delta_allreduce_probe.sbatch` | Delta side of the head-to-head |
+
+## Claude skills
+
+Three skills drive this cluster from the Mac, mirroring the other clusters
+(`hpc/mac-setup.md` for the SSH side):
+
+| Skill | Use |
+|---|---|
+| `polaris-smoke-test` | pytest GPU smoke on `debug` via `hpc/scripts/smoke_polaris.pbs` |
+| `polaris-shell` | interactive A100 node via `qsub -I` (login nodes have no GPU) |
+| `polaris-cpu-job` | non-GPU batch — but see its warning: Polaris has no CPU-only partition |
+
+---
 
 ## Not yet done
 
@@ -433,6 +447,10 @@ but **not** PALS, and without the shim `initialize_env()` raises on `int(None)`.
 - **`/soft/pbs/all_reduce_perf`** is a 2023 build needing CUDA 11 — unusable with current
   modules. Use `hpc/scripts/allreduce_probe.py`.
 - **ALCF MFA is a single-use token** — the ssh ControlMaster (`ControlPersist yes`) is worth
-  more here than on the Duo clusters. `morning-login polaris`.
+  more here than on the Duo clusters. `morning-login polaris`. Note this needs **two** entries
+  in `~/.ssh/config`: the `polaris` alias *and* `ControlMaster`/`ControlPath` on the
+  `Host polaris.alcf.anl.gov` block, because the ~20 compute-node blocks reach Polaris via
+  `ProxyJump awikner@polaris.alcf.anl.gov` (the full hostname). Both share one ControlPath, so
+  a single master serves all of them. See `hpc/mac-setup.md`.
 - **Compute nodes have no direct internet**; the conda module sets
   `http_proxy=http://proxy.alcf.anl.gov:3128`.

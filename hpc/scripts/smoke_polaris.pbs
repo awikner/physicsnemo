@@ -1,0 +1,48 @@
+#!/bin/bash
+# hpc/scripts/smoke_polaris.pbs — GPU smoke test on ALCF Polaris (PBS Pro / PALS).
+# Submit from the repo root so the relative -o path resolves:
+#     qsub hpc/scripts/smoke_polaris.pbs
+#     TARGET=test/models/pangu_plasim/ qsub -v TARGET hpc/scripts/smoke_polaris.pbs
+# PBS writes pn-smoke.o<jobid> into hpc/scripts/logs/.
+#
+# Facts and env block come from hpc/polaris.md. Notes:
+#   - `-l filesystems=` is MANDATORY on Polaris; jobs without it are rejected.
+#   - `select=N:system=polaris` allocates WHOLE nodes (4x A100-40GB each). There is
+#     no per-GPU allocation, so a 1-GPU smoke test still occupies one full node.
+#   - `debug` takes up to 2 nodes, 5 min – 1 h, 1 running job per USER.
+#   - Single node deliberately does NOT export the NCCL/aws-ofi-nccl plugin block:
+#     forcing NCCL_NET="AWS Libfabric" intra-node segfaults rank 0 at init
+#     (hpc/polaris.md, job 7586252). That block is an inter-node concern only.
+#   - #PBS directives cannot expand shell vars.
+#PBS -A lighthouse-uchicago
+#PBS -q debug
+#PBS -l walltime=00:30:00
+#PBS -l select=1:system=polaris
+#PBS -l filesystems=home:eagle
+#PBS -l place=scatter
+#PBS -N pn-smoke
+#PBS -j oe
+#PBS -o hpc/scripts/logs/
+
+set -euo pipefail
+
+module use /soft/modulefiles
+module load PrgEnv-gnu          # MUST precede conda: its modulefile depends_on
+module load conda               #   gcc-native/14.2, which no longer exists
+module load cray-hdf5-parallel
+# Lmod execute{} blocks do not fire in non-interactive shells, so `conda` would
+# otherwise be undefined inside a PBS job body.
+source /soft/applications/conda/2025-09-25/mconda3/etc/profile.d/conda.sh
+conda activate base
+
+# This torch links libcudart.so.13 despite reporting torch.version.cuda == 12.9.
+export CUDA_HOME=/soft/compilers/cudatoolkit/cuda-13.0.3
+export CUDNN_PATH=/soft/libraries/cudnn/cudnn-cuda13-linux-x64-v9.13.0.50
+export CUDNN_HOME="$CUDNN_PATH"
+export NVTE_CUDA_INCLUDE_DIR="$CUDA_HOME/include"
+export AI_ROSSBY_NO_CUDNN_SDPA=1   # else SIGABRT at the first forward
+export LD_LIBRARY_PATH="$CUDA_HOME/lib64:$CUDA_HOME/extras/CUPTI/lib64:$CUDNN_PATH/lib:${LD_LIBRARY_PATH:-}"
+
+cd /eagle/lighthouse-uchicago/members/awikner/physicsnemo
+source .venv/bin/activate
+pytest -m "smoke and cuda" -x -q "${TARGET:-test/}"
