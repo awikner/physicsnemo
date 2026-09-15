@@ -41,7 +41,7 @@ command. Re-run any with `--dry-run` to preview.
 
 The UUIDs are filled in (Delta `7e936164…`, Derecho/GLADE `d33b3614…`,
 Stampede3/TACC `1e9ddd41…`). Authenticate once from wherever you run the CLI
-(your laptop: `pipx install globus-cli && globus login`), or drive the same
+(your Mac: `uv tool install globus-cli && globus login`, then `morning-login globus` for consents — see `hpc/mac-setup.md`), or drive the same
 transfers from the [Globus web app](https://app.globus.org/file-manager).
 Transfers run server-side — no `ssh`/`kinit` needed.
 

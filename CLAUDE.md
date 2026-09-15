@@ -60,8 +60,16 @@ Globus → untar; ~5× faster than per-file Globus for these tiny-chunk stores).
   silently prunes SFNO/zarr deps.
 - **DeltaAI (GH200):** the inherited conda `wandb` is broken — install wandb into
   `.venv-deltaai`; `torchrun` isn't on the venv PATH.
-- **Globus high-assurance sessions time out** — refresh with `globus session
-  update <domain>` (Delta ↔ `access-ci.org`, TACC ↔ `uchicago.edu`).
+- **Globus session timeouts — measured 2026-09-15, none of our collections are
+  high-assurance.** Every collection we use reports `high_assurance: false` and
+  `authentication_policy_id: null`, with session timeouts of 176h–720h (Polaris
+  176h is the shortest, Derecho 720h the longest). So no identity is constrained
+  and `globus session update` is normally unnecessary. Re-check rather than
+  assume — sites do change policy:
+  `python tools/data/globus_preflight.py --identity-report`.
+  If a policy *does* appear, note NCAR has no `ucar.edu` identity: it uses a
+  Globus-hosted OIDC provider with an opaque domain, which the preflight
+  resolves by IdP name.
 - **Don't `import physicsnemo` on a login node** for small scripts — CUDA/Warp
   init can core-dump; use plain xarray/numpy.
 - **Latitude orientation is NOT uniform across datasets.** `era5`/`plasim`/`imerg`

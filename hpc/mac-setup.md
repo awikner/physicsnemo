@@ -335,3 +335,156 @@ SFNO stack on any platform.
 Used by sibling repos; gated on `platform_machine != 'aarch64'`. Apple Silicon
 reports `arm64`, so it *will* install. If a source build kicks in,
 `brew install geos proj` first.
+
+---
+
+## Globus
+
+Globus is how data moves between the clusters. Transfers run **server-side**, so the Mac is
+a control plane: it submits and polls, and the bytes never pass through it (unless you
+target the Mac's own collection — see below).
+
+### One-time install
+
+```bash
+uv tool install globus-cli      # lands at ~/.local/bin/globus, already on PATH
+globus version                  # note: `globus version`, not --version
+globus login
+```
+
+`~/.local/bin/globus` is the path `hpc/scripts/fetch_v2_checkpoints_globus.sh` already
+defaults to. There is no Homebrew formula or cask for globus-cli.
+
+> Do **not** rely on `laude-finetuning/.venv/bin/globus`. It exists only because that repo
+> lists `globus-cli` as a dependency and it vanishes on the next `uv sync`.
+
+### Consents are per-token-set
+
+This is the part that catches you on a new machine. A freshly installed CLI has **no**
+consents even though every cluster is fully consented elsewhere — consents attach to the
+token set, not the account (`laude-finetuning/docs/ensemble_hindcasts.md:140`). Without
+them the first `globus transfer` of the day dies mid-call with *"requires you to grant
+consent"*.
+
+```bash
+morning-login globus      # login if needed, then grant only what is missing
+```
+
+`globus` is a `morning-login` target but deliberately **not** in its `CLUSTERS` array: a
+bare `morning-login` only prints a one-line advisory and never opens a browser, so it stays
+usable from a script or an unattended agent. The logic lives in
+`tools/data/globus_preflight.py`, which reads the collection UUIDs from
+`hpc/data_registry.yaml` rather than keeping a second copy.
+
+```bash
+python tools/data/globus_preflight.py --check       # non-interactive, exit 1 if incomplete
+python tools/data/globus_preflight.py --oneline     # the advisory line
+python tools/data/globus_preflight.py --probe       # live `globus ls` against every collection
+```
+
+### Globus Timers consent is opt-in, and currently 502s
+
+`globus session consent --timer-data-access <collection>` builds a doubly-nested scope
+(`timer[transfer.all[*data_access]]`) and `auth.globus.org` returns **502 Bad Gateway** on
+its authorization page as of 2026-09-15. It is upstream, not a config fault.
+
+Timer consents are therefore **not** part of `morning-login globus`; pass `--with-timers`
+to `globus_preflight.py` if you actually schedule recurring transfers. Ordinary
+`globus transfer` never needs them.
+
+### High-assurance sessions time out
+
+Separate from consents, and the failure most likely to interrupt a long job. Refresh with
+the domain that owns the collection:
+
+Measured 2026-09-15 with `globus_preflight.py --identity-report` — **not one of these
+collections is high-assurance**, and none has an authentication policy, so none constrains
+which identity you use:
+
+| Collection | HA | Session timeout | Policy | Identity it resolves to |
+|---|---|---|---|---|
+| NCSA Delta / DeltaAI | no | 264h | none | `awikner@access-ci.org` |
+| TACC Stampede3 | no | 264h | none | `awikner@uchicago.edu` |
+| NCAR GLADE (Derecho) | no | 720h | none | `awikner@identity.7a577b.6fbd.data.globus.org` |
+| ALCF Eagle (Polaris) | no | 176h | none | `awikner@alcf.anl.gov` |
+| UChicago RCC Midway3 | no | 264h | none | `awikner@uchicago.edu` |
+| UChicago DSI | no | 264h | none | `awikner@uchicago.edu` |
+
+So `globus session update` is normally unnecessary here — the "high-assurance sessions time
+out" warning in older docs does not currently apply. Don't take that as permanent: sites
+change policy, so re-run `--identity-report` rather than trusting this table.
+
+**NCAR is the exception.** There is no `ucar.edu` Globus identity, so
+`globus session update ucar.edu` fails outright. NCAR issues identities through a
+Globus-hosted OIDC provider ("NCAR OIDC Authentication") whose domain is an opaque
+per-IdP subdomain, e.g. `identity.7a577b.6fbd.data.globus.org`. Don't hardcode it —
+`globus_preflight.py --check` resolves each cluster's identity by IdP name and prints the
+exact `globus session update <domain>` to run.
+
+### Collection roots are not filesystem paths
+
+ALCF Eagle is rooted at `/eagle`, so destination paths **omit** that prefix; DSI's monsoon
+collection is rooted at `/net/monsoon`. Confirm with `globus ls <UUID>:<path> --limit 3`
+before any large run.
+
+### Scripts that need `GLOBUS=` overridden here
+
+`hpc/scripts/replicate_tar.sh` and `hpc/scripts/run_phase11_stampede3.sh` default to
+`$HOME/gcli/bin/globus` — a **Stampede3** path. From the Mac, pass
+`GLOBUS=~/.local/bin/globus`. `tools/data/sync_dataset.py` and
+`hpc/scripts/stage_amip_dailyavg_to_delta.sh` use bare `globus` from `PATH` and need no
+change.
+
+### Globus Connect Personal (the Mac as a collection)
+
+Only needed for local↔cluster transfers; cluster↔cluster needs nothing but the CLI. There
+is no Homebrew cask, so:
+
+```bash
+globus gcp create mapped "Alexanders Mac mini"   # prints a setup key
+```
+
+Then install Globus Connect Personal for macOS from
+<https://downloads.globus.org/globus-connect-personal/mac/installers/>, launch it, and paste
+the setup key.
+
+**Restrict what it exposes — the default is `$HOME` read-write**, which puts
+`~/Documents/UChicago/repos`, `~/Dropbox` and (almost) `~/.ssh` on a network-reachable
+collection. On **macOS this is NOT `~/.globusonline/lta/config-paths`** (that is the Linux
+mechanism and is silently ignored); it is the `GC_RESTRICTED_PATHS` key in
+`~/Library/Preferences/org.globusonline.Globus-Connect.plist`, editable from the GUI's
+Preferences → Access tab or with `defaults`:
+
+```bash
+osascript -e 'quit app "Globus Connect Personal"'
+defaults export org.globusonline.Globus-Connect - > /tmp/gcp.plist
+# set GC_RESTRICTED_PATHS to {"/Users/<you>/Globus": [True, False]}   # [writable, shareable]
+defaults import org.globusonline.Globus-Connect /tmp/gcp.plist
+open -a "Globus Connect Personal"
+```
+
+Verify GCP regenerated its config, then confirm the blast radius:
+
+```bash
+grep -o 'restrict_paths.*' ~/.globusonline/lta/gridftp.conf
+#   want: restrict_paths rw/Users/<you>/Globus,n~/.*,n~/Library
+globus ls <mac-uuid>:/~/            # should list ONLY Globus/
+globus ls <mac-uuid>:/~/Dropbox/    # should fail
+```
+
+GCP only reads this at startup, so it must be restarted for a change to take effect.
+
+Two operational caveats:
+
+- **GCP must be running for a transfer to move.** It is a GUI app; if it is not up, a
+  transfer targeting the Mac queues and silently stalls rather than failing fast. Check with
+  `globus collection show <mac-uuid>`.
+- **The endpoint goes offline when the Mac sleeps.** Set System Settings → Energy to prevent
+  sleep before relying on an overnight transfer.
+
+### Driving transfers
+
+The `globus-transfer` Claude skill wraps all of the above, including the rule that a Zarr
+store must be tar-bundled rather than transferred file-by-file (~17k tiny chunks per
+year-store collapses throughput to ~70 MB/s). See `hpc/phase11_globus_runbook.md` for the
+full consolidation recipes.

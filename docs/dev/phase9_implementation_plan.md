@@ -703,9 +703,11 @@ RAPIDS deps are CUDA-12-generic and shared with `cu12`).
 
 ## Items deferred to Phase 10
 
-- **Globus data transfer** — endpoints already exist on all clusters;
-  Phase 10 covers setting up a Globus Personal endpoint on the Mac, defining
-  transfer paths between clusters, and adding a `globus-transfer` Claude skill.
+- **Globus data transfer** — ✅ **DONE (2026-09-15).** CLI via
+  `uv tool install globus-cli`; consent/session preflight in
+  `tools/data/globus_preflight.py`, wired to a `morning-login globus` target;
+  `globus-transfer` skill added; Mac collection via Globus Connect Personal.
+  Documented in `hpc/mac-setup.md` § Globus.
 - **ALCF Polaris** — ✅ **DONE (2026-09-15).** `polaris` SSH alias with
   `ControlPersist yes` (single-use ALCF MFA token), added to `morning-login` and
   `hpc/scripts/sync-all-clusters.sh`; `polaris-{smoke-test,shell,cpu-job}` skills

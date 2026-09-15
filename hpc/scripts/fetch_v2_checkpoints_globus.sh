@@ -20,8 +20,11 @@
 # Runs server-side; no ssh needed. Requires an authenticated globus-cli:
 #   uv tool install globus-cli && globus login
 # and, because both endpoints are high-assurance, possibly
-#   globus session update ucar.edu      # NCAR GLADE
 #   globus session update alcf.anl.gov  # ALCF Eagle
+# NOTE: `globus session update ucar.edu` does NOT work for NCAR GLADE — there is
+# no ucar.edu Globus identity. NCAR uses a Globus-hosted OIDC provider whose
+# domain is an opaque per-IdP subdomain. Let the preflight resolve it:
+#   python tools/data/globus_preflight.py --check   # prints the right domain per cluster
 #
 # Usage:  bash hpc/scripts/fetch_v2_checkpoints_globus.sh [--dry-run]
 
