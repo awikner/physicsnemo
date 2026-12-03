@@ -35,26 +35,23 @@ assert len(STATE_CHANNELS) == 52, len(STATE_CHANNELS)
 # so no separate orography channel is added.
 
 STATIC_FORCING = ["lsm", "sg", "z0"]
-CYCLIC_FORCING = ["sst", "rsdt"]
+CYCLIC_FORCING = ["sst", "sic", "rsdt"]
 COMPUTED_FORCING = ["cos_zenith", "lat_grid", "lon_grid"]
 FORCING_CHANNELS = STATIC_FORCING + CYCLIC_FORCING + COMPUTED_FORCING
-assert len(FORCING_CHANNELS) == 8, len(FORCING_CHANNELS)
+assert len(FORCING_CHANNELS) == 9, len(FORCING_CHANNELS)
 
-# NOTE: v11's 6th forcing `sic` is currently ABSENT here, and that is a MISTAKE
-# preserved only because the trained checkpoints depend on this channel count.
+# NOTE (2026-12): `sic` is RESTORED as the 5th forcing channel for the window-subset
+# model generation. The modelA generation dropped it by mistake (the v11 source was
+# a masked array whose .data is all-NaN; the signal lives in the MASK, and filling
+# with the valid mean collapsed it to a constant). The correct treatment is
+# mask/NaN -> 0, a sea-ice indicator with reference stats
+#     v11 reference mean 0.12497  std 0.33068
+# In the regenerated per-year NetCDF (tools/postproc/), sic is burn7 code 210
+# (sea_ice_cover) decoded from the year's own raw MOST output; the packer fills
+# masked/NaN with 0 (NOT the valid mean) -- see tools/pack_plasim.py.
 #
-# sic is stored as a masked array whose `.data` is all-NaN: the information is in
-# the MASK, which marks where sea ice is. Filling masked entries with the field's
-# valid mean (as the packer does for `sst`) collapses it to a constant 1.0, which
-# is what led to the wrong conclusion that it was uninformative. The correct
-# treatment is mask -> 0, giving a binary sea-ice indicator:
-#     mask->binary  mean 0.12498  std 0.33070
-#     v11 reference mean 0.12497  std 0.33068   (exact match)
-#
-# To restore it: special-case sic in tools/pack_plasim.py (_fill_masked -> 0),
-# append "sic" to CYCLIC_FORCING, repack the forcing files only (cheap - they are
-# ~363 MB/year and derived), and either retrain or widen the encoder's input
-# convolution by one zero-initialised channel and fine-tune.
+# COMPATIBILITY: this changes inp_chans 62 -> 63, so checkpoints from the modelA
+# generation (modelA_rtx1/, modelA_r2/) can NOT be loaded against this contract.
 
 # --- diagnostics (2): output only, NEVER fed back ----------------------------
 # In the RAW sim52 files pr_6h is an ACCUMULATION in m/6h (max ~0.022 -> ~89 mm/day
@@ -85,7 +82,7 @@ DIAGNOSTIC_TO_MM_PER_DAY = {
 DIAG_PARAM_NAMES = ["pr_p", "pr_k", "pr_theta", "evap_p", "evap_k", "evap_theta"]
 
 N_STATE = len(STATE_CHANNELS)              # 52
-N_FORCING = len(FORCING_CHANNELS)          # 8
+N_FORCING = len(FORCING_CHANNELS)          # 9 (sic restored)
 N_DIAGNOSTIC = len(DIAGNOSTIC_CHANNELS)    # 2
 N_DIAG_PARAMS = len(DIAG_PARAM_NAMES)      # 6
 

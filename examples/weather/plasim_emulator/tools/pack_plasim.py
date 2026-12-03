@@ -47,13 +47,32 @@ from channels import (  # noqa: E402
 )
 
 SIM52 = "/scratch/09979/awikner/PLASIM/data/2100_year_sims_rerun/sim52"
-SIGMA_NC = os.path.join(SIM52, "sigma_data", "{year}_gaussian.nc")
-PLEV_NC = os.path.join(SIM52, "plev_data", "{year}_gaussian.nc")
-H5_DIR = os.path.join(SIM52, "h5", "sigma_data")
-BOUNDARY = os.path.join(SIM52, "boundary_data")
+
+# Overridable via --sim-root / --nc-years (see main); defaults preserve the
+# original sim52 behavior so the historical tree stays reproducible.
+SIM_ROOT = SIM52
+SIGMA_NC = os.path.join(SIM_ROOT, "sigma_data", "{year}_gaussian.nc")
+PLEV_NC = os.path.join(SIM_ROOT, "plev_data", "{year}_gaussian.nc")
+H5_DIR = os.path.join(SIM_ROOT, "h5", "sigma_data")
+BOUNDARY = os.path.join(SIM_ROOT, "boundary_data")
+
+# Prescribed sst/rsdt annual cycles recovered from the sim52 packed forcing
+# (bit-identical across years; rsdt_6h_nonleap verified equal to the original
+# stats/rsdt_nonleap.npy). Used when the boundary_data NetCDFs are absent.
+CYCLES_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "postproc")
 
 # Years for which the fast per-year NetCDF exists.
 NC_YEARS = set(range(7, 108))
+
+
+def set_sim_root(root):
+    """Point SIGMA_NC/PLEV_NC/H5_DIR/BOUNDARY at a different sim tree."""
+    global SIM_ROOT, SIGMA_NC, PLEV_NC, H5_DIR, BOUNDARY
+    SIM_ROOT = root
+    SIGMA_NC = os.path.join(root, "sigma_data", "{year}_gaussian.nc")
+    PLEV_NC = os.path.join(root, "plev_data", "{year}_gaussian.nc")
+    H5_DIR = os.path.join(root, "h5", "sigma_data")
+    BOUNDARY = os.path.join(root, "boundary_data")
 
 SOLAR_CONST = 1367.0  # W m-2, only used to sanity-check cos_zenith against rsdt
 OBLIQUITY = np.deg2rad(23.441)
@@ -234,7 +253,19 @@ def h5_level_keys(year):
 
 
 def load_cyclic_forcing(out_dir, leap):
-    """sst and rsdt for one full annual cycle, [T, lat, lon] each."""
+    """sst and rsdt for one full annual cycle, [T, lat, lon] each.
+
+    Prefers the npy caches in CYCLES_DIR (recovered from the sim52 packed
+    forcing after the boundary_data NetCDFs were lost); falls back to the
+    original boundary_data path if the caches are absent.
+    """
+    kind = "leap" if leap else "nonleap"
+    sst_cache = os.path.join(CYCLES_DIR, f"sst_6h_{kind}.npy")
+    rsdt_cache = os.path.join(CYCLES_DIR, f"rsdt_6h_{kind}.npy")
+    if os.path.exists(sst_cache) and os.path.exists(rsdt_cache):
+        return (np.load(sst_cache).astype(np.float32),
+                np.load(rsdt_cache).astype(np.float32))
+
     import netCDF4 as nc
 
     suffix = "_leap" if leap else ""
@@ -255,6 +286,32 @@ def load_cyclic_forcing(out_dir, leap):
             )
         rsdt = np.load(cache)
     return sst.astype(np.float32), rsdt.astype(np.float32)
+
+
+def load_sic(year):
+    """Per-year sic series [T, lat, lon] from the year's own sigma NetCDF.
+
+    sic is burn7 code 210 (sea_ice_cover), present in the regenerated
+    sigma_data files (tools/postproc/make_gaussian_year.py) but NOT in the
+    original sim52 ones. Masked/NaN entries mean "no ice" and are filled with
+    0 (NOT the valid mean) -- see channels.py.
+    """
+    import netCDF4 as nc
+
+    g = nc.Dataset(SIGMA_NC.format(year=year))
+    if "sic" not in g.variables:
+        g.close()
+        raise SystemExit(
+            f"'sic' missing from {SIGMA_NC.format(year=year)} -- this tree predates "
+            "the sic fix; regenerate it with tools/postproc/make_gaussian_year.py"
+        )
+    a = g.variables["sic"][:]
+    if np.ma.isMaskedArray(a):
+        a = np.array(a.filled(0.0), dtype=np.float32)
+    else:
+        a = np.nan_to_num(np.asarray(a, dtype=np.float32), nan=0.0)
+    g.close()
+    return a
 
 
 def build_rsdt_cache(out_dir):
@@ -296,6 +353,10 @@ def build_forcing(year, out_dir, lat, lon, static):
             f[:, i] = static[name][None]
         elif name == "sst":
             f[:, i] = sst
+        elif name == "sic":
+            sic = load_sic(year)
+            assert sic.shape[0] == T, (sic.shape, T)
+            f[:, i] = sic
         elif name == "rsdt":
             f[:, i] = rsdt
         elif name == "cos_zenith":
@@ -313,7 +374,7 @@ def load_static_and_grid(year):
     """lsm/sg/z0 (time-invariant) plus the lat/lon axes."""
     import netCDF4 as nc
 
-    src = year if year in NC_YEARS else 50
+    src = year if year in NC_YEARS else min(NC_YEARS)
     g = nc.Dataset(SIGMA_NC.format(year=src))
     lat = np.asarray(g.variables["lat"][:], dtype=np.float32)
     lon = np.asarray(g.variables["lon"][:], dtype=np.float32)
@@ -445,10 +506,18 @@ def main():
     ap.add_argument("--years", type=str, help="e.g. 12-111 or 50,51")
     ap.add_argument("--split", type=str, default="train")
     ap.add_argument("--out", type=str, required=True)
+    ap.add_argument("--sim-root", type=str, default=SIM52,
+                    help="sim tree holding sigma_data/<year>_gaussian.nc (default: sim52)")
+    ap.add_argument("--nc-years", type=str, default="7-107",
+                    help="years with a per-year sigma NetCDF, e.g. 219-338 (default: sim52's 7-107)")
     ap.add_argument("--verify", action="store_true")
     ap.add_argument("--build-rsdt-cache", action="store_true")
     ap.add_argument("--check-solar", action="store_true")
     args = ap.parse_args()
+
+    set_sim_root(args.sim_root)
+    global NC_YEARS
+    NC_YEARS = set(parse_years(args.nc_years))
 
     os.makedirs(args.out, exist_ok=True)
 
@@ -469,7 +538,7 @@ def main():
     stats_dir = os.path.join(args.out, "stats")
     os.makedirs(stats_dir, exist_ok=True)
     if not os.path.exists(os.path.join(stats_dir, "lat.npy")):
-        _, lat, lon = load_static_and_grid(50)
+        _, lat, lon = load_static_and_grid(min(NC_YEARS))
         np.save(os.path.join(stats_dir, "lat.npy"), lat)
         np.save(os.path.join(stats_dir, "lon.npy"), lon)
     with open(os.path.join(meta_dir, "data.json"), "w") as f:
